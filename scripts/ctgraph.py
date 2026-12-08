@@ -346,7 +346,7 @@ class Expander:
                  max_nodes=300, depth_backward=2, depth_forward=2,
                  per_node_forward=40, per_node_backward=80,
                  per_node_forward_deep=20, per_node_backward_deep=20,
-                 min_new_ratio=0.04):
+                 min_new_ratio=0.04, seed_alias_ids=()):
         self.oa = openalex
         self.g = graph
         self.audit = audit
@@ -360,6 +360,7 @@ class Expander:
         self.per_node_forward_deep = per_node_forward_deep
         self.per_node_backward_deep = per_node_backward_deep
         self.min_new_ratio = min_new_ratio
+        self.seed_alias_ids = list(dict.fromkeys(x for x in seed_alias_ids if x))
         self.stop_reasons = []
         self.calls = Counter()
 
@@ -390,14 +391,16 @@ class Expander:
 
     # -- backward --------------------------------------------------------
     def _expand_backward_level(self, frontier, depth, node_cap):
-        new_nodes = []
-        for nid in sorted(frontier, key=lambda n: -(self.g.nodes[n].get("relevance") or 0)):
+        new_nodes, remaining = [], []
+        ordered = sorted(frontier, key=lambda n: -(self.g.nodes[n].get("relevance") or 0))
+        for i, nid in enumerate(ordered):
             if not self._budget_ok():
                 self._stopped("time_budget", f"before backward depth {depth}")
-                return new_nodes
+                remaining = ordered[i:]
+                break
             if len(self.g.nodes) >= node_cap:
-                self._stopped("node_budget", f"backward depth {depth} at {len(self.g.nodes)} nodes")
-                return new_nodes
+                remaining = ordered[i:]
+                break
             node = self.g.nodes[nid]
             # depth 2 spreads over many nodes: a handful of papers with ~50 references each
             # must not consume the whole layer, so the per-node list is shorter there
@@ -429,18 +432,20 @@ class Expander:
                                 title=C.trunc(rec.get("title"), 120))
             if missing:
                 self._a("unresolved_references", node=nid, count=missing)
-        return [n for n in dict.fromkeys(new_nodes) if n in self.g.nodes]
+        return [n for n in dict.fromkeys(new_nodes) if n in self.g.nodes], remaining
 
     # -- forward ---------------------------------------------------------
     def _expand_forward_level(self, frontier, depth, node_cap):
-        new_nodes = []
-        for nid in sorted(frontier, key=lambda n: -(self.g.nodes[n].get("relevance") or 0)):
+        new_nodes, remaining = [], []
+        ordered = sorted(frontier, key=lambda n: -(self.g.nodes[n].get("relevance") or 0))
+        for i, nid in enumerate(ordered):
             if not self._budget_ok():
                 self._stopped("time_budget", f"before forward depth {depth}")
-                return new_nodes
+                remaining = ordered[i:]
+                break
             if len(self.g.nodes) >= node_cap:
-                self._stopped("node_budget", f"forward depth {depth} at {len(self.g.nodes)} nodes")
-                return new_nodes
+                remaining = ordered[i:]
+                break
             node = self.g.nodes[nid]
             oa = node.get("openalex_id") or ""
             if not oa:
@@ -462,14 +467,43 @@ class Expander:
                                    url=f"https://openalex.org/works/{oa}",
                                    source_id=oa, relation="citation"):
                     new_nodes.append(cid)
+        return [n for n in dict.fromkeys(new_nodes) if n in self.g.nodes], remaining
+
+    def _expand_alias_citations(self, seed_id, alias_oa_ids, node_cap):
+        """Forward citations of the seed's *other versions* (preprint / proceedings /
+        journal). A citer of the conference version is a citer of the same work, so the
+        edge points at the seed node; otherwise version fragmentation silently hides
+        forward citations behind whichever record the case happened to supply."""
+        new_nodes = []
+        for oa in alias_oa_ids:
+            if not self._budget_ok():
+                self._stopped("time_budget", "before alias-version citations")
+                break
+            if len(self.g.nodes) >= node_cap:
+                break
+            citers = self.oa.citations(oa, limit=self.per_node_forward,
+                                       sort="cited_by_count:desc")
+            self.calls["alias_forward_nodes"] += 1
+            self._a("alias_forward_expand", seed=seed_id, version_openalex=oa,
+                    returned=len(citers))
+            for rec in citers:
+                cid = self.g.add(rec, depth=1, direction="forward",
+                                 found_via=f"cites another version of the seed ({oa})")
+                if self.g.add_edge(cid, seed_id, source="openalex",
+                                   url=f"https://openalex.org/works/{oa}",
+                                   source_id=oa, relation="citation",
+                                   extra={"via_seed_version": oa}):
+                    new_nodes.append(cid)
         return [n for n in dict.fromkeys(new_nodes) if n in self.g.nodes]
 
     def run(self, seed_id):
-        """Staged expansion.
+        """Staged expansion with a leftover pass.
 
         Budget is split so that a paper with 200 references cannot starve the
         forward direction (and vice versa): depth 1 backward, depth 1 forward,
-        depth 2 backward, depth 2 forward.
+        depth 2 backward, depth 2 forward. Whatever budget is left after those
+        four stages is spent on the frontier nodes the caps skipped, so a large
+        ``--max-nodes`` is actually used instead of being left on the floor.
         """
         self._ensure_seed(seed_id)
         self.g.nodes[seed_id]["direction"] = ["seed"]
@@ -477,9 +511,10 @@ class Expander:
         base = len(self.g.nodes)
         total = max(0, self.max_nodes - base)
         level_back, level_fwd = [], []
+        pending_back, pending_fwd = [], []
         if self.depth_backward >= 1:
             cap = base + int(total * 0.30)
-            level_back = self._expand_backward_level([seed_id], 1, cap)
+            level_back, pending_back = self._expand_backward_level([seed_id], 1, cap)
             self._a("backward_level", depth=1, new_nodes=len(level_back),
                     total=len(self.g.nodes))
             score_relevance(self.g, seed_id)
@@ -487,26 +522,65 @@ class Expander:
                 self._stopped("no_new_backward", "depth 1 produced no new nodes")
         if self.depth_forward >= 1:
             cap = base + int(total * 0.58)
-            level_fwd = self._expand_forward_level([seed_id], 1, cap)
+            level_fwd, pending_fwd = self._expand_forward_level([seed_id], 1, cap)
             self._a("forward_level", depth=1, new_nodes=len(level_fwd),
                     total=len(self.g.nodes))
             score_relevance(self.g, seed_id)
             if not level_fwd:
                 self._stopped("no_new_forward", "depth 1 produced no new nodes")
+        if self.depth_forward >= 1 and self.seed_alias_ids:
+            cap = base + int(total * 0.70)
+            alias_nodes = self._expand_alias_citations(seed_id, self.seed_alias_ids, cap)
+            level_fwd = list(dict.fromkeys(level_fwd + alias_nodes))
+            self._a("alias_forward_level", new_nodes=len(alias_nodes),
+                    versions=len(self.seed_alias_ids), total=len(self.g.nodes))
+            score_relevance(self.g, seed_id)
         if self.depth_backward >= 2 and level_back:
             cap = base + int(total * 0.74)
-            deeper = self._expand_backward_level(level_back, 2, cap)
+            deeper, rest = self._expand_backward_level(level_back, 2, cap)
+            pending_back = rest + pending_back
             self._a("backward_level", depth=2, new_nodes=len(deeper), total=len(self.g.nodes))
             score_relevance(self.g, seed_id)
             if not deeper and "no_new_backward" not in self.stop_reasons:
                 self._stopped("no_new_backward", "depth 2 produced no new nodes")
         if self.depth_forward >= 2 and level_fwd:
-            cap = self.max_nodes
-            deeper = self._expand_forward_level(level_fwd, 2, cap)
+            cap = base + int(total * 0.92)
+            deeper, rest = self._expand_forward_level(level_fwd, 2, cap)
+            pending_fwd = rest + pending_fwd
             self._a("forward_level", depth=2, new_nodes=len(deeper), total=len(self.g.nodes))
             score_relevance(self.g, seed_id)
             if not deeper and "no_new_forward" not in self.stop_reasons:
                 self._stopped("no_new_forward", "depth 2 produced no new nodes")
+
+        # leftover pass: keep expanding skipped frontier nodes until the node cap
+        # or the time budget is actually reached (max 6 extra rounds)
+        rounds = 0
+        while rounds < 6 and (pending_back or pending_fwd) and self._budget_ok(10.0) \
+                and len(self.g.nodes) < self.max_nodes:
+            rounds += 1
+            before = len(self.g.nodes)
+            if pending_back:
+                fresh, pending_back = self._expand_backward_level(pending_back, 2,
+                                                                  self.max_nodes)
+            else:
+                fresh = []
+            if pending_fwd:
+                more, pending_fwd = self._expand_forward_level(pending_fwd, 2,
+                                                               self.max_nodes)
+                fresh = fresh + more
+            self._a("leftover_pass", round=rounds, new_nodes=len(fresh),
+                    pending_back=len(pending_back), pending_fwd=len(pending_fwd),
+                    total=len(self.g.nodes))
+            score_relevance(self.g, seed_id)
+            if len(self.g.nodes) == before:
+                break
+        if pending_back or pending_fwd:
+            self._stopped("node_budget" if len(self.g.nodes) >= self.max_nodes else "time_budget",
+                          f"leftover frontier {len(pending_back)}+{len(pending_fwd)} nodes "
+                          f"not expanded")
+        else:
+            # not a truncation: the whole reachable frontier was expanded
+            self._a("frontier_exhausted", total=len(self.g.nodes))
         return {"stop_reasons": self.stop_reasons, "calls": dict(self.calls)}
 
 

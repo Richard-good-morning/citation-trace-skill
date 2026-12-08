@@ -40,6 +40,11 @@
 `must_include` 目前只记录不强制过滤（无法无歧义解析），`exclude` 会按词面过滤并写入
 `coverage.screened_out`。
 
+**约束优先级（1.1.0 起）**：命令行显式参数 > 案例约束 > Skill 默认值。
+具体地，`constraints.max_results` → `--top-k`、`max_depth` → 双向深度、
+`per_node_forward` → 每篇施引上限；实际采用的值与来源会写进 `run_log.jsonl` 的
+`budget` 事件，`status.budget` 里也能看到最终节点上限与耗时。
+
 ## 3. `output_contract` 四种写法
 
 ```jsonc

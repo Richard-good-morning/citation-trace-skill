@@ -219,7 +219,87 @@ def test_contract_shapes():
 
 
 # --------------------------------------------------------------------------
-# 6. skill packaging checks
+# 6. constraints precedence + provenance shortlist (offline, no network)
+# --------------------------------------------------------------------------
+def test_constraints_and_provenance():
+    tmp = work_tmp("constraints-")
+    payload = {
+        "message": {"items": [
+            {"DOI": "10.5678/seed.2020.001", "title": ["Constraint seed paper"],
+             "issued": {"date-parts": [[2020]]}, "type": "journal-article",
+             "author": [{"given": "Ada", "family": "Lovelace"}],
+             "reference": [
+                 {"DOI": "10.5678/dataset.2019.009", "article-title": "A benchmark dataset for tracing"},
+                 {"DOI": "10.5678/method.2015.002", "article-title": "An earlier method"},
+                 {"DOI": "10.5678/other.2018.003", "article-title": "Unrelated background"}
+             ]},
+            {"DOI": "10.5678/dataset.2019.009",
+             "title": ["A benchmark dataset for tracing"], "issued": {"date-parts": [[2019]]},
+             "type": "dataset", "author": [{"given": "Grace", "family": "Hopper"}]},
+            {"DOI": "10.5678/method.2015.002", "title": ["An earlier method"],
+             "issued": {"date-parts": [[2015]]}, "type": "journal-article",
+             "author": [{"given": "Alan", "family": "Turing"}]},
+            {"DOI": "10.5678/other.2018.003", "title": ["Unrelated background"],
+             "issued": {"date-parts": [[2018]]}, "type": "journal-article",
+             "author": [{"given": "Edsger", "family": "Dijkstra"}]}
+        ]}
+    }
+    materials = os.path.join(tmp, "materials")
+    os.makedirs(materials, exist_ok=True)
+    json.dump(payload, open(os.path.join(materials, "works.json"), "w", encoding="utf-8"))
+    case = {
+        "case_id": "constraints-001",
+        "seed": {"doi": "10.5678/seed.2020.001"},
+        "materials": ["materials"],
+        "constraints": {"max_results": 2},
+        "output_contract": {"fields": ["case_id", "candidates", "key_prior_works", "status"]},
+    }
+    case_path = os.path.join(tmp, "case.json")
+    json.dump(case, open(case_path, "w", encoding="utf-8"))
+    proc, res, result_path = run_case(case_path, os.path.join(tmp, "out"))
+    check("constraints case exits 0", proc.returncode == 0, proc.stderr[-300:])
+    check("case max_results caps the candidate list",
+          len((res or {}).get("candidates") or []) == 2,
+          len((res or {}).get("candidates") or []))
+    canon = (res or {}).get("_canonical_result") or {}
+    kp = canon.get("key_prior_works") or {}
+    check("key_prior_works block is present", isinstance(kp, dict) and "items" in kp, kp)
+    check("dataset-looking reference is shortlisted",
+          any("data_or_resource" in (i.get("role_hint") or "") or
+              "reference #" in (i.get("why_shortlisted") or "") for i in kp.get("items", [])),
+          json.dumps(kp.get("items"), ensure_ascii=False)[:400])
+    check("shortlist entries carry the 'reading only' caveat",
+          all(i.get("caveat") for i in kp.get("items", [])) if kp.get("items") else True)
+    check("seed.versions_discovered is present (empty offline)",
+          "versions_discovered" in ((canon.get("seed") or {})),
+          list((canon.get("seed") or {}).keys()))
+    rc, sc = selfcheck(result_path, case_path)
+    check("selfcheck passes on the constraints case", rc == 0, sc)
+
+
+def test_benchmark_spec():
+    spec_path = os.path.join(ROOT, "references", "benchmark-cases.json")
+    check("benchmark spec exists", os.path.exists(spec_path))
+    if not os.path.exists(spec_path):
+        return
+    spec = json.load(open(spec_path, encoding="utf-8"))
+    cases = spec.get("cases") or []
+    check("benchmark spec has cases", len(cases) >= 2, len(cases))
+    ok = True
+    for c in cases:
+        if not c.get("case_id") or not c.get("seed") or not c.get("key_works"):
+            ok = False
+        for kw in c.get("key_works") or []:
+            if not kw.get("doi") or not kw.get("title") or \
+                    kw.get("direction") not in ("backward", "forward"):
+                ok = False
+    check("benchmark entries are well formed (doi/title/direction)", ok)
+    check("benchmark report exists", os.path.exists(os.path.join(ROOT, "docs",
+                                                                 "benchmark-report.md")))
+
+
+# --------------------------------------------------------------------------
+# 7. skill packaging checks
 # --------------------------------------------------------------------------
 def test_packaging():
     skill_md = os.path.join(ROOT, "SKILL.md")
@@ -249,7 +329,8 @@ C_TEXT_EXTENSIONS = {".md", ".py", ".json", ".txt", ".csv", ".yaml", ".yml", ".b
 def main():
     print(f"python {sys.version.split()[0]}  root={ROOT}\n")
     for fn in (test_normalizers, test_local_material, test_identity_resolution,
-               test_no_seed, test_contract_shapes, test_packaging):
+               test_no_seed, test_contract_shapes, test_constraints_and_provenance,
+               test_benchmark_spec, test_packaging):
         print(f"\n== {fn.__name__}")
         try:
             fn()

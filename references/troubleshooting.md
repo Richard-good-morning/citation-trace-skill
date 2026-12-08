@@ -96,9 +96,20 @@ python3 scripts/inspect_case.py --case /input/case.json
 
 ## 9. 运行时间过长
 
-- 默认 240 s 上限，冷启动 ~60–90 s（400 节点）。超时通常意味着节点预算过大或网络慢。
+- 默认 300 s 上限、600 节点，冷启动约 100–150 s（500–650 节点）。超时通常意味着节点预算过大或网络慢。
 - 先出最小结果：`--max-nodes 150 --depth-forward 1 --per-node-forward 20 --time-budget 90`。
 - 命中缓存后重跑一般 < 1 s；调试阶段尽量复用 `--work`。
+- `nodes` 偶尔略超 `--max-nodes`：一次批量查询最多带回 50 条，上限是软上限，不是 bug。
+
+## 9b. 想对比"改动有没有变好"
+
+```bash
+python3 scripts/benchmark.py --out docs/benchmark-report.md      # 自评，非平台评分
+python3 tests/run_tests.py                                       # 离线回归
+```
+
+benchmark 会逐条列出 curated key works 的命中/遗漏与原因（源未连边 vs 预算未覆盖）。
+改阈值、改预算、改去重规则后先看这两条，再考虑提交。
 
 ## 10. 反馈信息（提交问题时请附上）
 

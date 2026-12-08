@@ -130,13 +130,17 @@ python3 "$SKILL_DIR/scripts/cttrace.py" --case /input/case.json --out /app/outpu
    标题匹配只接受相似度 ≥ 0.75 的最佳项；相似但不等价的候选进入 `seed.alternatives`，
    多篇竞争时 `seed.ambiguous=true`，**不做猜测式合并**。
 4. **方向感知扩展**（预算分阶段，防止参考文献多的一侧饿死另一侧）：
-   - 向后 depth 1（种子参考文献）→ 向前 depth 1（施引文献）→ 向后 depth 2 → 向前 depth 2；
-   - 每篇论文的施引列表按 `cited_by_count` 降序取前 `--per-node-forward` 条；
-   - 停止条件：深度上限、节点预算、时间预算、单层新增比例过低、源无记录——**每条都写进
-     `status.stop_reasons` 与 `run_log.jsonl`**。
+   - 向后 depth 1（种子参考文献）→ 向前 depth 1（施引文献）→ 种子的**其它版本**的施引 →
+     向后 depth 2 → 向前 depth 2，最后用**剩余预算**继续铺开被阶段上限跳过的 frontier；
+   - 每篇论文的施引列表按 `cited_by_count` 降序取前 `--per-node-forward` 条（种子层默认 50，
+     更深层 20）；
+   - 停止条件：深度上限、节点预算、时间预算、源无记录、frontier 全部展开——**每条都写进
+     `status.stop_reasons` 与 `run_log.jsonl`**（`frontier_exhausted` 只记日志，不算截断）。
 5. **身份合并**：DOI / arXiv / PMID 硬键先合；再做受限的标题+年份+作者软合并
    （规则见第 5 节）。合并保留 `versions`、`alternate_ids`、相似度与年份差；
    同名不同作者/年份的**不合并**，记为 `same_title_different_work` 冲突。
+   种子本身还会做一次**版本统一**：同题、同年±1 的其它索引记录（预印本/会议版/期刊版）
+   合并进种子节点（`R6_seed_version_alias`），这些版本的施引文献也算种子的前向引文。
 6. **关联文献发现**：共被引（种子的施引者同时引用了谁）、文献耦合（谁与种子共享 ≥2 篇
    参考文献）、OpenAlex `related_works` 主题先验、作者/机构重叠。每个信号都带
    `definition` 与计数，绝不把"高被引"或"标题像"当相关性。
@@ -251,7 +255,7 @@ depth_penalty 两跳 −0.04、更深 −0.09
 
 ```jsonc
 {
-  "skill": {"name": "citation-trace", "version": "1.0.0"},
+  "skill": {"name": "citation-trace", "version": "1.1.0"},
   "case_id": "…",
   "question": {"text": "…", "source": "case.json:research_question", "task_md": "…"},
   "seed": {
@@ -336,7 +340,12 @@ depth_penalty 两跳 −0.04、更深 −0.09
   **`partial` 不是失败**，是"结果可用但覆盖有限"，具体限制在 `coverage.gaps`。
 - `metrics` 不报 Precision@k / nDCG@k：没有标注集时这两个数只能编，所以只报可本地测量的量。
 - `nodes` 是完整节点表（边表两端都能在 `nodes`/`seed` 里找到），`candidates` 是排序后的
-  候选集（默认前 60）。两者 `node_id` 一致。
+  候选集（默认前 60，案例 `max_results` 优先）。两者 `node_id` 一致。
+- `key_prior_works`：方法/数据出处**短名单**——判据只有两条（种子参考文献前 10 位、
+  或标题/关键词命中 data/software），每条带 `why_shortlisted` 与"仅供阅读、需全文核实"的
+  `caveat`；缺席不代表种子没用别的东西。
+- `seed.versions_discovered`：被合并进种子的其它索引版本（预印本/会议版/期刊版）及相似度；
+  `coverage.seed_versions` 是计数。这些版本的施引文献也计入前向引文。
 - 所有时间戳是 UTC ISO-8601；`retrieved_at` 来自真实响应（缓存命中时是首次取回时间）。
 
 ### output_contract 投影
@@ -400,6 +409,16 @@ rank 连续、相关度单调不增、结果内无重复 DOI、边的两端都�
 3. `coverage.gaps` 是否把预算截断、无施引记录、缺元数据都说清楚了？
 4. `identity_merges.conflicts` 里被"刻意不合并"的是否确实不是同一篇？
 
+### 自评基准（可选，不是评分）
+
+```bash
+python3 "$SKILL_DIR/scripts/benchmark.py" --out docs/benchmark-report.md
+```
+
+用两个种子 + 手工 curated key works 跑真实流程，与"只做普通检索"的基线对比召回，
+并逐条列出遗漏及原因（源未连边 / 预算未覆盖）。最近一次结果见
+`docs/benchmark-report.md`；它衡量的是**覆盖**，不是平台分数，也不能当正式案例结果。
+
 ---
 
 ## 9. 参数 / Options
@@ -413,11 +432,11 @@ rank 连续、相关度单调不增、结果内无重复 DOI、边的两端都�
 | `--seed` | 空 | 覆盖种子（DOI / arXiv / PMID / 标题） |
 | `--question` | 空 | 覆盖研究问题 |
 | `--target` | 空 | 要解释路径的目标文献（可重复） |
-| `--max-nodes` | 400 | 图节点上限（含种子） |
-| `--depth-backward` / `--depth-forward` | 2 / 2 | 双向扩展深度 |
-| `--per-node-forward` | 40 | 每篇论文取多少条施引（按被引量降序） |
-| `--top-k` | 60 | `candidates` 返回条数（`nodes` 仍是全量） |
-| `--time-budget` | 240 | 秒；到时按当前进度收尾 |
+| `--max-nodes` | 600 | 图节点上限（软上限：一个批量可能超 50）；案例给出更小值时以案例为准 |
+| `--depth-backward` / `--depth-forward` | 2 / 2 | 双向扩展深度（案例 `max_depth` 优先于默认） |
+| `--per-node-forward` | 50 | 每篇论文取多少条施引（按被引量降序；更深层固定 20） |
+| `--top-k` | 60 | `candidates` 返回条数（**案例 `max_results` 优先**；`nodes` 仍是全量） |
+| `--time-budget` | 300 | 秒；到时按当前进度收尾 |
 | `--offline` | 关 | 不访问网络，只用本地材料 |
 | `--no-related` | 关 | 关闭关联文献发现 |
 | `--cache-ttl` | 0 | 0 = 本轮复用任何已有缓存；>0 = 超过该秒数重新请求 |
@@ -432,8 +451,10 @@ rank 连续、相关度单调不增、结果内无重复 DOI、边的两端都�
 
 - **只追踪被索引的引文关系**：OpenAlex/Crossref/EuropePMC 的引文覆盖不完整，新预印本常
   没有施引记录；本 Skill 不会声称"最新"或"全量"。
-- **施引列表有取数上限**：种子层默认只取被引量最高的 40 条施引，更深的层每篇 20 条
+- **施引列表有取数上限**：种子层默认只取被引量最高的 50 条施引，更深的层每篇 20 条
   （`--per-node-forward` 可调种子层），被引量低的施引工作**不会**被枚举，`coverage.gaps` 里写明。
+- **节点上限是软上限**：一个批量查询最多带回 50 条，因此 `nodes` 可能略超 `--max-nodes`；
+  `status.budget` 里两个数都给出。
 - **不读全文**：方法/数据"出处"来自引用位置与题录层面的线索（`role_hint` 仅关键词提示），
   不是逐句理解；涉及"这篇到底用了哪个数据集"需要人工看原文。
 - **去重是概率性的**：R4/R5 基于标题+年份+作者，已尽量保守并逐条留证，但仍可能有误合/漏合。
@@ -514,20 +535,23 @@ python3 "$SKILL_DIR/scripts/cttrace.py" --case /input/case.json --out /app/outpu
 | `scripts/cttrace.py` | 入口：读案例 → 种子解析 → 双向扩展 → 去重 → 关联 → 路径 → 网络 → 落盘 |
 | `scripts/ctcore.py` | 基础库：缓存 HTTP、标识归一化、相似度、去重记录合并、契约投影、审计日志 |
 | `scripts/ctsources.py` | 数据源适配器：OpenAlex / Crossref / Europe PMC / arXiv / DataCite / 本地材料 |
-| `scripts/ctgraph.py` | 图与算法：方向感知分阶段扩展、身份合并、共被引/耦合、路径、介数、Louvain |
+| `scripts/ctgraph.py` | 图与算法：方向感知分阶段扩展（含剩余预算铺开、种子版本施引）、身份合并、共被引/耦合、路径、介数、Louvain |
 | `scripts/selfcheck.py` | 结果自检（结构 + 契约 + 一致性 + 可核验性） |
 | `scripts/inspect_case.py` | 运行前诊断：案例字段、契约、种子提示、材料解析结果、源可达性 |
+| `scripts/benchmark.py` | 自评基准：人工 curated key works 的召回 vs 纯检索基线（不是评分） |
 | `references/method.md` | 算法细节、公式、停止规则、复杂度与预算 |
 | `references/output-schema.md` | 全部字段含义、契约别名表、合法状态 |
 | `references/case-formats.md` | `case.json` 变体、材料格式解析约定与已知边界 |
 | `references/sources.md` | 各数据源端点、限流、字段、可用性与替代方案 |
 | `references/troubleshooting.md` | 常见失败模式与处置流程 |
-| `tests/run_tests.py` | 离线回归测试（标识归一化、本地双向、去重/冲突、无种子拒绝、契约四态、打包约束） |
+| `references/benchmark-cases.json` | 自评用的种子与手工 key works（非官方案例、非 gold） |
+| `docs/benchmark-report.md` | 最近一次自评报告（含命中/遗漏与原因） |
+| `tests/run_tests.py` | 离线回归测试（标识归一化、本地双向、去重/冲突、无种子拒绝、契约四态、约束优先级、provenance、打包约束） |
 | `tests/fixtures/…` | 合成案例：本地材料、去重/同名冲突 |
 | `examples/…` | 最小调用示例与示意输出（明确标注为示例） |
-| `README.md` | 安装、运行、扩展、维护 |
+| `README.md` / `CONTRIBUTING.md` / `CHANGELOG.md` / `LICENSE` | 安装、贡献、版本变更、许可 |
 
-版本 `1.0.0`；仅依赖 Python 3.8+ 标准库；单次运行默认 ≤ 240 s（`--time-budget`）。
+版本 `1.1.0`；仅依赖 Python 3.8+ 标准库；单次运行默认 ≤ 300 s（`--time-budget`）。
 
 ---
 

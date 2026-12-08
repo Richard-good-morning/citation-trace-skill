@@ -13,6 +13,7 @@
 | `seed` | object | 种子识别全过程（见下） |
 | `candidates` | array | 排序后的候选文献（默认前 60，`--top-k`） |
 | `nodes` | array | 全量节点表（边表两端都能在这里或 `seed.resolved` 找到） |
+| `key_prior_works` | object | 方法/数据出处**短名单**：`items[]`、判据 `criteria`、`note` |
 | `edges` | array | 引用边（citing → cited） |
 | `evidence` | object | 证据索引：每条可复核断言的来源与定位 |
 | `queries` | array | 实际执行的操作记录（扩展、耦合查询、桥接、合并、停止） |
@@ -51,10 +52,15 @@
                             "source": "openalex", "title": "…", "doi": "…"}],
   "alternatives": [{"title": "…", "year": 2020, "doi": "…", "title_similarity": 0.86,
                      "why_non_selected": "lower title similarity / citation-agnostic tie-break"}],
+  "versions_discovered": [{"openalex_id": "W…", "doi": "…", "year": 2017,
+                            "venue": "…", "title_similarity": 1.0}],
   "ambiguous": false,
   "hints": [{"kind": "doi", "value": "…", "source": "case.json:seed"}]
 }
 ```
+
+`versions_discovered`：同题、同年±1 的其它索引记录被 `R6_seed_version_alias` 合并进种子；
+它们的施引文献也算种子的前向引文（`coverage.seed_versions` 计数）。
 
 `confidence`：`high`（标识符命中）、`medium`（标题检索命中）、`low`（本地材料兜底）。
 `ambiguous=true` 表示存在相似度 0.72–0.95 的不同 DOI 候选，需人工判断。
@@ -136,8 +142,25 @@
 | `recent_hotspots[]` | `year`、`citations_per_year`、`why` |
 | `summary` / `method` | 图规模、算法说明 |
 
-## identity_merges
+## key_prior_works
 
+```jsonc
+{"count": 4,
+ "criteria": ["reference position <= 10",
+               "role_hint in (data_or_resource, software_or_tool)"],
+ "items": [{"node_id": "P0102", "title": "…", "authors_short": "…", "year": 2010,
+             "doi": "…", "venue": "…", "reference_position": 6,
+             "role_hint": "prior_work",
+             "why_shortlisted": "reference #6 in the seed's reference list",
+             "caveat": "shortlist only: the seed's actual use still needs a full-text check",
+             "evidence": [{"source": "openalex", "url": "…"}]}],
+ "note": "ordered by the candidate ranking; absence of an item is not evidence that the seed used nothing else"}
+```
+
+短名单只做两件事：把种子参考文献前 10 位、以及标题/关键词像 dataset/software 的工作挑出来，
+供人快速核对"方法/数据出处"。**它不声称种子真的用了这些工作**——`caveat` 每个条目都有。
+
+## identity_merges
 | 字段 | 说明 |
 |---|---|
 | `applied[]` | `kept`、`merged`、`rule`（R4/R5/identity_merge_group） |

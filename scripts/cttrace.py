@@ -35,7 +35,7 @@ import ctgraph as G  # noqa: E402
 import ctsources as S  # noqa: E402
 
 SKILL_NAME = "citation-trace"
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.1.0"
 UA = ("bohrium-citation-trace/1.0 (skill; mailto:research@example.org) "
       "python-urllib")
 
@@ -459,6 +459,59 @@ def _resolve_title(title, openalex, crossref, epmc, arxiv, alternatives, audit):
 # local graph
 # --------------------------------------------------------------------------
 
+def find_seed_versions(graph, seed_id, openalex, audit, max_versions=4):
+    """Find other indexed versions of the seed (preprint / proceedings / journal).
+
+    The same work is often split across records. If the case hands us the arXiv record
+    but citations are recorded against the proceedings record, forward tracing silently
+    under-counts. Aliases are merged into the seed node (so identity stays one work) and
+    their reference lists are unioned; their citing works are expanded separately.
+    """
+    node = graph.nodes.get(seed_id) or {}
+    title = node.get("title")
+    if not title:
+        return []
+    try:
+        data, meta = openalex._get(
+            f"/works?search={S.urllib_quote(title)}&per-page=6&select={S.SELECT_BASIC}")
+    except Exception as exc:
+        audit.log("seed_versions_error", error=f"{type(exc).__name__}: {exc}")
+        return []
+    found = []
+    for w in (data or {}).get("results") or []:
+        rec = openalex.parse_work(w)
+        oa = rec.get("openalex_id")
+        if not oa or oa == node.get("openalex_id"):
+            continue
+        sim = C.title_similarity(title, rec.get("title"))
+        if sim < 0.94:
+            continue
+        if node.get("year") and rec.get("year") and abs(rec["year"] - node["year"]) > 1:
+            continue
+        version = {"openalex_id": oa, "doi": C.norm_doi(rec.get("doi")),
+                   "title": rec.get("title"), "year": rec.get("year"),
+                   "venue": rec.get("venue"), "title_similarity": sim}
+        # union the reference lists first: whichever record the citation index split
+        # the work across, the seed's backward expansion should see all of them
+        refs = set((graph.nodes[seed_id].get("extra") or {}).get("referenced_works") or [])
+        refs |= set((rec.get("extra") or {}).get("referenced_works") or [])
+        nid = graph.add(rec, depth=0, direction="seed",
+                        found_via=f"another indexed version of the seed ({oa})")
+        if nid != seed_id:
+            graph.merge_nodes(seed_id, nid, "R6_seed_version_alias", evidence=[version])
+        # graph.add may have merged the alias immediately (same title + same year), in
+        # which case no separate node exists; bind the alias id to the seed explicitly
+        graph._by_key["openalex:" + oa] = seed_id
+        graph.nodes[seed_id].setdefault("extra", {})["referenced_works"] = \
+            [r for r in refs if r]
+        found.append(version)
+        if len(found) >= max_versions:
+            break
+    if found:
+        audit.log("seed_versions", count=len(found), versions=found)
+    return found
+
+
 def enrich_seed(graph, seed_id, openalex, crossref, epmc, arxiv, audit, allow_live=True):
     """Attach identifiers/abstract to the seed when the case gave only a title or DOI."""
     if not seed_id or not allow_live:
@@ -848,6 +901,45 @@ def _apply_constraints(rows, constraints):
     return out
 
 
+def provenance_highlights(candidates, limit=15):
+    """Shortlist backward works that may carry the seed's method/data provenance.
+
+    Two transparent criteria only, both checkable against the source record:
+      * it sits in the first ten entries of the seed's reference list, or
+      * its title/keywords match a data/software/resource term.
+    This is a reading shortlist, not a claim that the seed used it.
+    """
+    out = []
+    for c in candidates:
+        if c.get("citation_direction") not in ("backward", "bidirectional"):
+            continue
+        pos = c.get("reference_position")
+        reasons = []
+        if isinstance(pos, int) and pos <= 10:
+            reasons.append(f"reference #{pos} in the seed's reference list")
+        if c.get("role_hint") in ("data_or_resource", "software_or_tool"):
+            reasons.append(f"title/keyword hint: {c['role_hint']}")
+        if not reasons:
+            continue
+        out.append({
+            "node_id": c["node_id"], "title": c.get("title"),
+            "authors_short": c.get("authors_short"), "year": c.get("year"),
+            "doi": c.get("doi"), "venue": c.get("venue"),
+            "reference_position": pos,
+            "role_hint": c.get("role_hint"),
+            "why_shortlisted": "; ".join(reasons),
+            "caveat": "shortlist only: the seed's actual use still needs a full-text check",
+            "evidence": (c.get("evidence") or [])[:1],
+        })
+        if len(out) >= limit:
+            break
+    return {"items": out, "count": len(out),
+            "criteria": ["reference position <= 10",
+                         "role_hint in (data_or_resource, software_or_tool)"],
+            "note": ("ordered by the candidate ranking; absence of an item is not evidence "
+                     "that the seed used nothing else")}
+
+
 def build_evidence(candidates, edges, paths):
     """One evidence record per traceable claim: candidate metadata, citation edge, path hop."""
     out = []
@@ -954,6 +1046,15 @@ def build_report(result, graph, seed_id):
         for ev in result["seed"]["resolution_evidence"][:6]:
             A(f"- {ev['how']} → *{C.trunc(ev.get('title'), 90)}* "
               f"({ev.get('source')}, confidence {ev['confidence']})")
+        versions = result["seed"].get("versions_discovered") or []
+        if versions:
+            A("")
+            A(f"Other indexed versions of the same work were found and merged "
+              f"({len(versions)}), so forward citations are counted across versions:")
+            for v in versions:
+                A(f"- {v.get('venue') or 'version'} {v.get('year') or ''} "
+                  f"· DOI `{v.get('doi') or '—'}` · OpenAlex `{v.get('openalex_id')}` "
+                  f"(title similarity {v.get('title_similarity')})")
         if result["seed"].get("ambiguous"):
             A("")
             A("**Ambiguous seed identity.** Other candidates with a similar title were found; "
@@ -1007,6 +1108,24 @@ def build_report(result, graph, seed_id):
             A("")
     else:
         A("_No candidates: see the status section for the reason._")
+        A("")
+    A("## Method / data provenance shortlist")
+    A("")
+    kp = result.get("key_prior_works") or {}
+    if kp.get("items"):
+        A("Backward works that most plausibly carry the method/data the seed builds on. "
+          "Selection is by reference position (≤10) or a data/software keyword hint — a "
+          "reading shortlist, **not** a claim that the seed used them.")
+        A("")
+        A("| # | paper | year | why shortlisted | DOI |")
+        A("|---|---|---|---|---|")
+        for i, item in enumerate(kp["items"], 1):
+            A(f"| {i} | {C.trunc(item.get('title'), 85)} | {item.get('year') or 'n.d.'} | "
+              f"{item['why_shortlisted']} | {item.get('doi') or '—'} |")
+        A("")
+    else:
+        A("_No backward work met the shortlist criteria (reference position ≤ 10 or a "
+          "data/software keyword hint); this source may not expose reference positions._")
         A("")
     A("## Citation paths")
     A("")
@@ -1102,12 +1221,14 @@ def main(argv=None):
     ap.add_argument("--seed", default="", help="override the seed (DOI, arXiv id, PMID or title)")
     ap.add_argument("--question", default="", help="override the research question")
     ap.add_argument("--target", action="append", default=[], help="target paper for a path")
-    ap.add_argument("--max-nodes", type=int, default=300)
-    ap.add_argument("--depth-backward", type=int, default=2)
-    ap.add_argument("--depth-forward", type=int, default=2)
-    ap.add_argument("--per-node-forward", type=int, default=40)
-    ap.add_argument("--top-k", type=int, default=60)
-    ap.add_argument("--time-budget", type=float, default=240.0)
+    ap.add_argument("--max-nodes", type=int, default=None,
+                    help="graph node cap (default 600; a case constraint wins over the default)")
+    ap.add_argument("--depth-backward", type=int, default=None)
+    ap.add_argument("--depth-forward", type=int, default=None)
+    ap.add_argument("--per-node-forward", type=int, default=None)
+    ap.add_argument("--top-k", type=int, default=None,
+                    help="candidates returned (default: case max_results, else 60)")
+    ap.add_argument("--time-budget", type=float, default=300.0)
     ap.add_argument("--offline", action="store_true", help="never call the network")
     ap.add_argument("--no-related", action="store_true")
     ap.add_argument("--cache-ttl", type=float, default=0)
@@ -1149,6 +1270,25 @@ def main(argv=None):
     if args.question:
         question, question_source = args.question, "cli --question"
     constraints = extract_constraints(case_safe)
+
+    # CLI flag > case constraint > documented default. A case that states its own
+    # budget (max_results / depth / per_node_forward) must actually be honoured.
+    max_nodes = args.max_nodes or 600
+    depth_backward = args.depth_backward or constraints.get("max_depth") or 2
+    depth_forward = args.depth_forward or constraints.get("max_depth") or 2
+    per_node_forward = args.per_node_forward or constraints.get("per_node_forward") or 50
+    top_k = args.top_k or constraints.get("max_results") or 60
+    audit.log("budget", max_nodes=max_nodes, depth_backward=depth_backward,
+              depth_forward=depth_forward, per_node_forward=per_node_forward,
+              top_k=top_k,
+              source={"max_nodes": "cli" if args.max_nodes else "default",
+                      "depth": "cli" if args.depth_backward else
+                               ("case" if constraints.get("max_depth") else "default"),
+                      "per_node_forward": "cli" if args.per_node_forward else
+                                          ("case" if constraints.get("per_node_forward")
+                                           else "default"),
+                      "top_k": "cli" if args.top_k else
+                               ("case" if constraints.get("max_results") else "default")})
 
     material_roots = []
     for key in ("materials", "material", "data", "files", "corpus", "documents",
@@ -1217,6 +1357,7 @@ def main(argv=None):
         allow_local_fallback=bool(case_safe) and len(local.records) <= 10)
 
     seed_id = None
+    seed_versions = []
     if seed_rec is None and hints:
         # The case did give an identifier but no source could resolve it (offline, or the
         # index does not know this record). Keep the identifier as an identifier-only seed
@@ -1255,6 +1396,12 @@ def main(argv=None):
         enrich_seed(graph, seed_id, openalex, crossref, epmc, arxiv, audit,
                     allow_live=live_enabled)
         assign_directions_from_edges(graph, seed_id)
+        if live_enabled:
+            seed_versions = find_seed_versions(graph, seed_id, openalex, audit)
+            if seed_versions and seed_id in graph.nodes:
+                graph.nodes[seed_id]["roles"] = ["seed"]
+                graph.nodes[seed_id]["direction"] = ["seed"]
+                graph.nodes[seed_id]["depth"] = {"seed": 0}
 
     status_completed, status_not_completed = [], []
     status_errors = [f"case.json: {n}" for n in load_notes]
@@ -1268,10 +1415,11 @@ def main(argv=None):
         if live_enabled:
             expander = G.Expander(
                 openalex, graph, audit=audit, deadline=deadline,
-                max_nodes=args.max_nodes,
-                depth_backward=max(1, args.depth_backward),
-                depth_forward=max(1, args.depth_forward),
-                per_node_forward=args.per_node_forward)
+                max_nodes=max_nodes,
+                depth_backward=max(1, depth_backward),
+                depth_forward=max(1, depth_forward),
+                per_node_forward=per_node_forward,
+                seed_alias_ids=[v["openalex_id"] for v in seed_versions])
             try:
                 exp = expander.run(seed_id)
                 stop_reasons = exp["stop_reasons"]
@@ -1398,7 +1546,7 @@ def main(argv=None):
         status_errors.append(f"network analysis failed: {type(exc).__name__}: {exc}")
 
     candidates = candidates_from_graph(graph, seed_id, related, constraints,
-                                       top_k=max(1, args.top_k)) if seed_id else []
+                                       top_k=max(1, top_k)) if seed_id else []
 
     nodes_table = [{
         "node_id": nid,
@@ -1417,6 +1565,7 @@ def main(argv=None):
         "is_retracted": node.get("is_retracted"),
     } for nid, node in graph.nodes.items() if node.get("title") or C.identity_keys(node)]
     nodes_table.sort(key=lambda n: -n["relevance"])
+    key_prior = provenance_highlights(candidates, limit=15)
     edges = build_edges(graph, seed_id) if seed_id else []
     evidence = build_evidence(candidates, edges, paths)
     queries = [{"at": e.get("at"), "operation": e.get("kind"),
@@ -1451,10 +1600,10 @@ def main(argv=None):
         "depth_distribution": {str(k): v for k, v in
                                sorted(depth_dist.items(), key=lambda kv: str(kv[0]))},
         "backward_nodes": sum(1 for n in graph.nodes.values()
-                              if ("backward" in (n.get("direction") or [])) and n["node_id"] != seed_id),
-        "forward_nodes": sum(1 for n in graph.nodes.values()
+                              if ("backward" in (n.get("direction") or [])) and n["node_id"] != seed_id),        "forward_nodes": sum(1 for n in graph.nodes.values()
                              if ("forward" in (n.get("direction") or [])) and n["node_id"] != seed_id),
         "related_nodes": len({it["node_id"] for it in related.get("items", [])}),
+        "seed_versions": len(seed_versions),
         "backward_edges": len(back_edges),
         "forward_edges": len(fwd_edges),
         "unique_records": max(0, len(graph.nodes) - (1 if seed_id else 0)),
@@ -1483,8 +1632,8 @@ def main(argv=None):
                                 f"metadata could not be resolved")
     if live_enabled and candidates:
         coverage["gaps"].append(
-            f"forward expansion keeps at most {args.per_node_forward} citing works for the "
-            f"seed and {min(20, args.per_node_forward)} per deeper node (sorted by citation "
+            f"forward expansion keeps at most {per_node_forward} citing works for the "
+            f"seed and {min(20, per_node_forward)} per deeper node (sorted by citation "
             f"count); citing works below that cut-off are not enumerated")
     if live_enabled and not http.calls and not http.cache_hits:
         coverage["gaps"].append("no live source responded; results rely on local material only")
@@ -1531,7 +1680,7 @@ def main(argv=None):
                            "organizer shipped.")
     if live_enabled:
         uncertainty.append("forward expansion uses OpenAlex cited-by with a per-node cap "
-                           f"({args.per_node_forward} most-cited citing works); less-cited "
+                           f"({per_node_forward} most-cited citing works); less-cited "
                            "citing works are not enumerated.")
         uncertainty.append("OpenAlex/Crossref metadata can lag or disagree with the publisher "
                            "record; conflicting fields were merged to the most complete value "
@@ -1595,12 +1744,14 @@ def main(argv=None):
                       "source": (hints[0]["source"] if hints else "")},
             "resolved": _seed_payload(graph, seed_id),
             "resolution_evidence": seed_evidence,
+            "versions_discovered": seed_versions,
             "alternatives": alternatives,
             "ambiguous": bool(seed_rec.get("extra", {}).get("ambiguous")) if seed_rec else False,
             "hints": hints[:8],
         },
         "candidates": candidates,
         "nodes": nodes_table,
+        "key_prior_works": key_prior,
         "edges": edges,
         "evidence": evidence,
         "queries": queries,
@@ -1631,7 +1782,7 @@ def main(argv=None):
                    "budget": {"http_calls": http.calls, "max_http_calls": http.max_calls,
                               "elapsed_s": round(time.time() - t0, 2),
                               "time_budget_s": args.time_budget,
-                              "nodes": len(graph.nodes), "max_nodes": args.max_nodes}},
+                              "nodes": len(graph.nodes), "max_nodes": max_nodes}},
         "uncertainty": uncertainty,
         "limitations": limitations,
         "change_log": [
