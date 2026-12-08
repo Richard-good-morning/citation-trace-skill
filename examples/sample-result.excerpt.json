@@ -1,0 +1,147 @@
+{
+  "_note": "ILLUSTRATIVE SAMPLE ONLY — synthetic values, not the result of any official case. Real results always cite live sources with URLs and retrieval times.",
+  "case_id": "example-001",
+  "seed": {
+    "input": {"value": "10.1234/example.seed.2020", "kind": "doi", "source": "case.json:seed"},
+    "resolved": {
+      "node_id": "P0001",
+      "title": "An example seed paper for citation tracing",
+      "authors_short": "Example et al.",
+      "year": 2020,
+      "venue": "Journal of Examples",
+      "doi": "10.1234/example.seed.2020",
+      "openalex_id": "W0000000001",
+      "cited_by_count": 1200,
+      "is_retracted": false,
+      "sources": [
+        {"source": "openalex", "source_id": "W0000000001",
+         "url": "https://api.openalex.org/works/W0000000001",
+         "retrieved_at": "2026-01-01T00:00:00Z"}
+      ]
+    },
+    "resolution_evidence": [
+      {"step": "resolve", "how": "live lookup by doi (case.json:seed)", "confidence": "high",
+       "source": "openalex", "title": "An example seed paper for citation tracing"}
+    ],
+    "alternatives": [],
+    "ambiguous": false,
+    "hints": [{"kind": "doi", "value": "10.1234/example.seed.2020", "source": "case.json:seed"}]
+  },
+  "candidates": [
+    {
+      "rank": 1, "node_id": "P0002",
+      "title": "The original method the seed builds on",
+      "authors_short": "Origin & Colleague",
+      "year": 1998, "venue": "Old Journal",
+      "doi": "10.1234/example.method.1998",
+      "citation_direction": "backward", "depth": 1,
+      "relevance": 0.62, "relevance_band": "high",
+      "relevance_reasons": ["direct citation link with the seed (+0.42)",
+                            "cited_by_count=900 (impact 0.74, +0.12)"],
+      "reference_position": 3,
+      "role_hint": "prior_work",
+      "role_hint_basis": "appears in the seed's reference list",
+      "metadata_missing": [],
+      "sources": [{"source": "openalex", "url": "https://openalex.org/works/W0000000002",
+                    "retrieved_at": "2026-01-01T00:00:00Z"}],
+      "evidence": [{"source": "openalex", "url": "https://openalex.org/works/W0000000002",
+                     "supports": "bibliographic metadata for this record"}],
+      "found_via": ["reference list of P0001"]
+    },
+    {
+      "rank": 2, "node_id": "P0003",
+      "title": "A later improvement that reuses the seed",
+      "authors_short": "Follower et al.",
+      "year": 2023, "venue": "New Journal",
+      "doi": "10.1234/example.follow.2023",
+      "citation_direction": "forward", "depth": 1,
+      "relevance": 0.58, "relevance_band": "high",
+      "relevance_reasons": ["direct citation link with the seed (+0.42)",
+                            "recent citing work (2023, +0.03)"],
+      "role_hint": "citing_work",
+      "role_hint_basis": "its reference list contains the seed",
+      "metadata_missing": ["venue"],
+      "sources": [{"source": "openalex", "url": "https://openalex.org/works/W0000000003",
+                    "retrieved_at": "2026-01-01T00:00:00Z"}],
+      "evidence": [{"source": "openalex", "url": "https://openalex.org/works/W0000000003",
+                     "supports": "bibliographic metadata for this record"}],
+      "found_via": ["cites P0001"]
+    }
+  ],
+  "nodes": [
+    {"node_id": "P0002", "title": "The original method the seed builds on", "year": 1998,
+     "doi": "10.1234/example.method.1998", "direction": "backward", "depth": 1, "relevance": 0.62},
+    {"node_id": "P0003", "title": "A later improvement that reuses the seed", "year": 2023,
+     "doi": "10.1234/example.follow.2023", "direction": "forward", "depth": 1, "relevance": 0.58}
+  ],
+  "edges": [
+    {"edge_id": "E00001", "citing_node": "P0001", "citing_title": "An example seed paper for citation tracing",
+     "cited_node": "P0002", "cited_title": "The original method the seed builds on",
+     "relation": "reference", "direction_relative_to_seed": "backward",
+     "sources": ["openalex"], "url": "https://openalex.org/works/W0000000001",
+     "retrieved_at": "2026-01-01T00:00:00Z", "reciprocal": false},
+    {"edge_id": "E00002", "citing_node": "P0003", "citing_title": "A later improvement that reuses the seed",
+     "cited_node": "P0001", "cited_title": "An example seed paper for citation tracing",
+     "relation": "citation", "direction_relative_to_seed": "forward",
+     "sources": ["openalex"], "url": "https://openalex.org/works/W0000000001",
+     "retrieved_at": "2026-01-01T00:00:00Z", "reciprocal": false}
+  ],
+  "related": {
+    "items": [
+      {"node_id": "P0004", "title": "A parallel work sharing the seed's references",
+       "year": 2019, "doi": "10.1234/example.parallel.2019",
+       "signals": [{"kind": "bibliographic_coupling", "weight": 0.48,
+                     "evidence": {"shared_reference_count": 4,
+                                   "definition": "cites at least two of the seed's references"}}],
+       "why_related": "bibliographic_coupling (weight 0.48)"}
+    ],
+    "signals_used": ["bibliographic_coupling"],
+    "note": "related works do not cite the seed directly; each one is backed by a named signal"
+  },
+  "paths": [
+    {"target": "P0004", "target_title": "A parallel work sharing the seed's references",
+     "target_doi": "10.1234/example.parallel.2019", "length": 2, "direct": false,
+     "complete": true, "resolution": "auto_selected_related_work",
+     "hops": [
+       {"from": "P0001", "to": "P0002", "citation_direction": "backward",
+        "answer": "the previous paper cites the next one", "sources": ["openalex"],
+        "edge_id": "E00001", "reciprocal": false,
+        "evidence": {"url": "https://openalex.org/works/W0000000001",
+                      "retrieved_at": "2026-01-01T00:00:00Z"}},
+       {"from": "P0002", "to": "P0004", "citation_direction": "forward",
+        "answer": "the next paper cites the previous one", "sources": ["openalex"],
+        "edge_id": "E00003", "reciprocal": false,
+        "evidence": {"url": "https://openalex.org/works/W0000000002",
+                      "retrieved_at": "2026-01-01T00:00:00Z"}}
+     ]}
+  ],
+  "identity_merges": {
+    "applied": [{"kept": "P0002", "merged": "P0009", "rule": "R4_title_version"}],
+    "conflicts": [],
+    "add_time_merges": [],
+    "note": "R4/R5 merges are probabilistic title-based identity resolution"
+  },
+  "coverage": {
+    "backward_nodes": 1, "forward_nodes": 1, "related_nodes": 1,
+    "unique_records": 3, "raw_records": 4,
+    "backward_edges": 1, "forward_edges": 1,
+    "gaps": ["forward expansion keeps at most 40 citing works per paper"]
+  },
+  "status": {
+    "state": "ok",
+    "completed": ["seed resolved", "citation graph expanded around the seed (nodes=4)",
+                   "1 citation path explained"],
+    "not_completed": [],
+    "errors": [],
+    "stop_reasons": [],
+    "budget": {"http_calls": 12, "max_http_calls": 700, "elapsed_s": 18.4,
+                "time_budget_s": 240, "nodes": 4, "max_nodes": 400}
+  },
+  "uncertainty": [
+    "forward expansion uses OpenAlex cited-by with a per-node cap (40 most-cited citing works)"
+  ],
+  "_contract_coverage": {"declared_fields": ["case_id", "candidates", "status"],
+                          "mapped": {"case_id": "case_id", "candidates": "candidates",
+                                      "status": "status"},
+                          "unmapped": [], "coverage": 1.0}
+}

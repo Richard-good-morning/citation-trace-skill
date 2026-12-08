@@ -1,0 +1,16 @@
+{
+  "case_id": "test-attention",
+  "research_question": "How did the Transformer architecture's citation lineage evolve, and which follow-up work improved or critiqued it?",
+  "seed": {
+    "title": "Attention is All you Need",
+    "arxiv_id": "1706.03762"
+  },
+  "constraints": {
+    "year_from": 2017,
+    "max_results": 40
+  },
+  "output_contract": {
+    "fields": ["case_id", "seed", "candidates", "edges", "related", "network", "paths",
+               "identity_merges", "evidence", "status", "uncertainty", "coverage"]
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "message": {
+    "items": [
+      {
+        "DOI": "10.5555/seed.2021.001",
+        "title": ["Seed paper on citation tracing"],
+        "issued": {"date-parts": [[2021]]},
+        "type": "journal-article",
+        "container-title": ["Fixture Journal"],
+        "author": [{"given": "Ada", "family": "Lovelace"}],
+        "reference": [
+          {"DOI": "10.5555/pre.2021.900", "article-title": "Scalable citation tracing with graphs"},
+          {"DOI": "10.5555/jrn.2022.900", "article-title": "Scalable citation tracing with graphs"},
+          {"DOI": "10.5555/survey.2019.100", "article-title": "A survey of graph methods"},
+          {"DOI": "10.5555/survey.2024.200", "article-title": "A survey of graph methods"}
+        ]
+      },
+      {
+        "DOI": "10.5555/pre.2021.900",
+        "title": ["Scalable citation tracing with graphs"],
+        "issued": {"date-parts": [[2021]]},
+        "type": "posted-content",
+        "container-title": ["arXiv"],
+        "author": [{"given": "Marie", "family": "Curie"}, {"given": "Niels", "family": "Bohr"}],
+        "is-referenced-by-count": 40
+      },
+      {
+        "DOI": "10.5555/jrn.2022.900",
+        "title": ["Scalable citation tracing with graphs"],
+        "issued": {"date-parts": [[2022]]},
+        "type": "journal-article",
+        "container-title": ["Journal of Graph Methods"],
+        "author": [{"given": "Marie", "family": "Curie"}, {"given": "Niels", "family": "Bohr"}],
+        "is-referenced-by-count": 55
+      },
+      {
+        "DOI": "10.5555/survey.2019.100",
+        "title": ["A survey of graph methods"],
+        "issued": {"date-parts": [[2019]]},
+        "type": "journal-article",
+        "container-title": ["Survey Journal"],
+        "author": [{"given": "Rosalind", "family": "Franklin"}],
+        "is-referenced-by-count": 700
+      },
+      {
+        "DOI": "10.5555/survey.2024.200",
+        "title": ["A survey of graph methods"],
+        "issued": {"date-parts": [[2024]]},
+        "type": "journal-article",
+        "container-title": ["Another Survey Journal"],
+        "author": [{"given": "Emmy", "family": "Noether"}],
+        "is-referenced-by-count": 5
+      }
+    ]
+  }
+}

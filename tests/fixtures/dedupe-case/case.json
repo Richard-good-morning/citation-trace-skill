@@ -1,0 +1,7 @@
+{
+  "case_id": "dedupe-001",
+  "research_question": "Does identity merge keep a preprint and its publisher version together while keeping two same-titled papers apart?",
+  "seed": {"doi": "10.5555/seed.2021.001"},
+  "materials": ["materials"],
+  "output_contract": {"fields": ["case_id", "seed", "candidates", "identity_merges", "status"]}
+}

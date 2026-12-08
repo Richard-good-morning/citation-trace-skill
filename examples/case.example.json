@@ -1,0 +1,16 @@
+{
+  "case_id": "example-001",
+  "research_question": "What prior methods does the seed build on, which later work improves or critiques it, and which parallel papers belong to the same method lineage?",
+  "seed": {
+    "doi": "10.1038/s41586-021-03819-2"
+  },
+  "targets": ["10.1038/s41586-021-03828-1"],
+  "constraints": {
+    "year_from": 2010,
+    "max_results": 40
+  },
+  "output_contract": {
+    "fields": ["case_id", "seed", "candidates", "edges", "paths", "related",
+               "network", "identity_merges", "evidence", "status", "uncertainty", "coverage"]
+  }
+}

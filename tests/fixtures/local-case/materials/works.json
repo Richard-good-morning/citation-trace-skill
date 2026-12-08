@@ -1,0 +1,46 @@
+{
+  "message": {
+    "items": [
+      {
+        "DOI": "10.1234/seed.2020.001",
+        "title": ["A seed method for citation tracing"],
+        "issued": {"date-parts": [[2020]]},
+        "type": "journal-article",
+        "container-title": ["Journal of Test Fixtures"],
+        "author": [{"given": "Ada", "family": "Lovelace"}, {"given": "Alan", "family": "Turing"}],
+        "is-referenced-by-count": 4,
+        "reference-count": 3,
+        "reference": [
+          {"DOI": "10.1234/method.1998.001", "article-title": "The original method"},
+          {"DOI": "10.1234/dataset.2015.007", "article-title": "A benchmark dataset"},
+          {"DOI": "10.1234/survey.2019.002", "article-title": "A survey of the field"}
+        ]
+      },
+      {
+        "DOI": "10.1234/method.1998.001",
+        "title": ["The original method"],
+        "issued": {"date-parts": [[1998]]},
+        "type": "journal-article",
+        "container-title": ["Old Journal"],
+        "author": [{"given": "Grace", "family": "Hopper"}],
+        "is-referenced-by-count": 900
+      },
+      {
+        "DOI": "10.1234/dataset.2015.007",
+        "title": ["A benchmark dataset for sequence tasks"],
+        "issued": {"date-parts": [[2015]]},
+        "type": "dataset",
+        "author": [{"given": "Barbara", "family": "Liskov"}],
+        "is-referenced-by-count": 300
+      },
+      {
+        "DOI": "10.1234/survey.2019.002",
+        "title": ["A survey of the field"],
+        "issued": {"date-parts": [[2019]]},
+        "type": "journal-article",
+        "author": [{"given": "Edsger", "family": "Dijkstra"}],
+        "is-referenced-by-count": 150
+      }
+    ]
+  }
+}

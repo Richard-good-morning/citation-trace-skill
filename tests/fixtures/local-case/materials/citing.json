@@ -1,0 +1,27 @@
+{
+  "message": {
+    "items": [
+      {
+        "DOI": "10.1234/followup.2023.004",
+        "title": ["A follow-up that reuses the seed method"],
+        "issued": {"date-parts": [[2023]]},
+        "type": "journal-article",
+        "container-title": ["New Journal"],
+        "author": [{"given": "Katherine", "family": "Johnson"}],
+        "is-referenced-by-count": 12,
+        "reference": [
+          {"DOI": "10.1234/seed.2020.001", "article-title": "A seed method for citation tracing"},
+          {"DOI": "10.1234/method.1998.001", "article-title": "The original method"}
+        ]
+      },
+      {
+        "DOI": "10.1234/seed.2020.001",
+        "title": ["A seed method for citation tracing"],
+        "issued": {"date-parts": [[2020]]},
+        "type": "journal-article",
+        "container-title": ["Journal of Test Fixtures"],
+        "author": [{"given": "Ada", "family": "Lovelace"}, {"given": "Alan", "family": "Turing"}]
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "case_id": "local-001",
+  "research_question": "Which prior work does the seed rely on, and which later work reuses it?",
+  "seed": {"doi": "10.1234/seed.2020.001"},
+  "materials": ["materials"],
+  "constraints": {"max_results": 10},
+  "output_contract": {
+    "type": "object",
+    "properties": {
+      "case_id": {"type": "string"},
+      "seed": {"type": "object"},
+      "candidates": {"type": "array"},
+      "edges": {"type": "array"},
+      "paths": {"type": "array"},
+      "status": {"type": "object"},
+      "uncertainty": {"type": "array"}
+    },
+    "required": ["case_id", "candidates", "status"]
+  }
+}
